@@ -135,20 +135,29 @@ func parsePAT(section []byte) (*patData, error) {
 }
 
 func buildPAT(transportStreamID uint16, version uint8, number uint16, pmtPID uint16) []byte {
-	const sectionLength = 13
+	return buildPATWithPrograms(transportStreamID, version, []patProgram{{Number: number, PMTPID: pmtPID}})
+}
 
+func buildPATWithPrograms(transportStreamID uint16, version uint8, programs []patProgram) []byte {
+	sectionLength := 5 + 4*len(programs) + 4
 	section := make([]byte, 3+sectionLength)
 	section[0] = 0x00
-	section[1] = 0xB0
-	section[2] = sectionLength
+	section[1] = 0xB0 | byte(sectionLength>>8)&0x0F
+	section[2] = byte(sectionLength)
 	binary.BigEndian.PutUint16(section[3:], transportStreamID)
 	section[5] = 0xC1 | (version&0x1F)<<1
 	section[6] = 0
 	section[7] = 0
-	binary.BigEndian.PutUint16(section[8:], number)
-	section[10] = 0xE0 | byte(pmtPID>>8)&0x1F
-	section[11] = byte(pmtPID)
-	binary.BigEndian.PutUint32(section[12:], crc32MPEG(section[:12]))
+
+	offset := 8
+	for _, program := range programs {
+		binary.BigEndian.PutUint16(section[offset:], program.Number)
+		section[offset+2] = 0xE0 | byte(program.PMTPID>>8)&0x1F
+		section[offset+3] = byte(program.PMTPID)
+		offset += 4
+	}
+
+	binary.BigEndian.PutUint32(section[len(section)-4:], crc32MPEG(section[:len(section)-4]))
 
 	return section
 }

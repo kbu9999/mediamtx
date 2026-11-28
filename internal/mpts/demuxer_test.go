@@ -35,7 +35,7 @@ func newTestDemuxer(t *testing.T) (*Demuxer, map[uint16]*testSink, *[]uint16, *[
 func TestDemuxer(t *testing.T) {
 	d, sinks, added, updated, removed := newTestDemuxer(t)
 
-	pat := buildPATMulti(1, 0, []patProgram{{Number: 1, PMTPID: 0x100}, {Number: 2, PMTPID: 0x200}})
+	pat := buildPATWithPrograms(1, 0, []patProgram{{Number: 1, PMTPID: 0x100}, {Number: 2, PMTPID: 0x200}})
 	pmt1 := buildPMT(1, 0, 0x101, []Stream{{PID: 0x101, Type: 0x1B}, {PID: 0x102, Type: 0x0F}}, false)
 	pmt2 := buildPMT(2, 0, 0x201, []Stream{{PID: 0x201, Type: 0x1B}, {PID: 0x202, Type: 0x0F}}, false)
 
@@ -72,7 +72,7 @@ func TestDemuxer(t *testing.T) {
 	require.Len(t, sinks[1].packets, 3)
 	require.Equal(t, byte(6), sinks[1].packets[2][4])
 
-	pat2 := buildPATMulti(1, 1, []patProgram{{Number: 1, PMTPID: 0x100}})
+	pat2 := buildPATWithPrograms(1, 1, []patProgram{{Number: 1, PMTPID: 0x100}})
 	ccPAT2 := uint8(0)
 	feed(d, packetizeSection(pidPAT, &ccPAT2, pat2))
 	require.ElementsMatch(t, []uint16{2}, *removed)
@@ -85,7 +85,7 @@ func TestDemuxer(t *testing.T) {
 func TestDemuxerEncrypted(t *testing.T) {
 	d, sinks, added, _, _ := newTestDemuxer(t)
 
-	pat := buildPATMulti(1, 0, []patProgram{{Number: 1, PMTPID: 0x100}})
+	pat := buildPATWithPrograms(1, 0, []patProgram{{Number: 1, PMTPID: 0x100}})
 	pmt := buildPMT(1, 0, 0x101, []Stream{{PID: 0x101, Type: 0x1B}}, true)
 
 	ccPAT := uint8(0)
