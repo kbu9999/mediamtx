@@ -16,6 +16,10 @@ type Remuxer struct {
 
 // NewRemuxer allocates a Remuxer.
 func NewRemuxer(w io.Writer, transportStreamID uint16) *Remuxer {
+	if transportStreamID == 0 {
+		transportStreamID = 1
+	}
+
 	return &Remuxer{
 		w:                 w,
 		transportStreamID: transportStreamID,
