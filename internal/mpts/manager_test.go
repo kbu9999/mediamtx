@@ -129,6 +129,12 @@ func TestManager(t *testing.T) {
 	require.True(t, strings.HasPrefix(paths["test/1"], "unix+mpegts://"))
 	require.True(t, strings.HasPrefix(paths["test/2"], "unix+mpegts://"))
 
+	stats := m.Stats()
+	require.Equal(t, "test", stats.Name)
+	require.Equal(t, 2, stats.Programs)
+	require.True(t, stats.Connected)
+	require.Zero(t, stats.Reconnects)
+
 	pat2 := buildPATWithPrograms(1, 1, []patProgram{{Number: 1, PMTPID: 0x100}})
 	write(packetizeSection(pidPAT, &cc, pat2))
 
@@ -140,7 +146,9 @@ func TestManager(t *testing.T) {
 	pmt1b := buildPMT(1, 1, 0x101, []Stream{{PID: 0x101, Type: 0x1B}, {PID: 0x103, Type: 0x0F}}, false)
 	write(packetizeSection(0x100, &cc, pmt1b))
 
-	time.Sleep(50 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return m.Stats().PMTChanges == 1
+	}, time.Second, 10*time.Millisecond)
 	require.Contains(t, pathManager.snapshot(), "test/1")
 
 	m.Close()

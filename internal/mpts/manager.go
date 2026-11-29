@@ -8,9 +8,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bluenviron/mediamtx/internal/logger"
@@ -52,12 +54,15 @@ type Manager struct {
 	inputMu sync.Mutex
 	input   Input
 
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	demuxer   *Demuxer
-	outputs   map[uint16]*programOutput
-	outputsMu sync.Mutex
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
+	demuxer    *Demuxer
+	outputs    map[uint16]*programOutput
+	outputsMu  sync.Mutex
+	connected  atomic.Bool
+	reconnects atomic.Uint64
+	pmtChanges atomic.Uint64
 }
 
 type programOutput struct {
@@ -68,6 +73,22 @@ type programOutput struct {
 	pathSource string
 	socketPath string
 	pathAdded  bool
+}
+
+// ProgramStats contains runtime statistics of a program.
+type ProgramStats struct {
+	Number         uint16
+	DroppedPackets uint64
+}
+
+// Stats contains runtime statistics of a Manager.
+type Stats struct {
+	Name         string
+	Connected    bool
+	Programs     int
+	Reconnects   uint64
+	PMTChanges   uint64
+	ProgramStats []ProgramStats
 }
 
 // Start starts the manager.
@@ -133,6 +154,7 @@ func (m *Manager) Close() {
 
 	m.closeInput()
 	m.wg.Wait()
+	m.connected.Store(false)
 
 	m.outputsMu.Lock()
 	for number, output := range m.outputs {
@@ -153,6 +175,8 @@ func (m *Manager) Close() {
 func (m *Manager) readLoop() {
 	defer m.wg.Done()
 
+	first := true
+
 	for {
 		if m.ctx.Err() != nil {
 			return
@@ -167,9 +191,16 @@ func (m *Manager) readLoop() {
 			continue
 		}
 
+		if !first {
+			m.reconnects.Add(1)
+		}
+		first = false
+
+		m.connected.Store(true)
 		m.setInput(input)
 		m.consume(input)
 		m.setInput(nil)
+		m.connected.Store(false)
 
 		if m.ctx.Err() != nil {
 			return
@@ -287,6 +318,8 @@ func (m *Manager) onProgramUpdated(p *Program) {
 	}
 
 	if output, ok := m.outputs[p.Number]; ok {
+		m.pmtChanges.Add(1)
+
 		output.program = p
 		err := output.remuxer.Update(p)
 		if err != nil {
@@ -402,4 +435,32 @@ func sanitizePathPrefix(in string) string {
 	}
 
 	return strings.Trim(b.String(), "/")
+}
+
+// Stats returns runtime statistics of the manager.
+func (m *Manager) Stats() Stats {
+	m.outputsMu.Lock()
+	defer m.outputsMu.Unlock()
+
+	stats := Stats{
+		Name:         m.Config.Name,
+		Connected:    m.connected.Load(),
+		Programs:     len(m.outputs),
+		Reconnects:   m.reconnects.Load(),
+		PMTChanges:   m.pmtChanges.Load(),
+		ProgramStats: make([]ProgramStats, 0, len(m.outputs)),
+	}
+
+	for _, output := range m.outputs {
+		stats.ProgramStats = append(stats.ProgramStats, ProgramStats{
+			Number:         output.program.Number,
+			DroppedPackets: output.sink.Dropped(),
+		})
+	}
+
+	sort.Slice(stats.ProgramStats, func(i, j int) bool {
+		return stats.ProgramStats[i].Number < stats.ProgramStats[j].Number
+	})
+
+	return stats
 }
