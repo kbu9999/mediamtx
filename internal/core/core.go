@@ -29,6 +29,7 @@ import (
 	"github.com/bluenviron/mediamtx/internal/externalcmd"
 	"github.com/bluenviron/mediamtx/internal/logger"
 	"github.com/bluenviron/mediamtx/internal/metrics"
+	"github.com/bluenviron/mediamtx/internal/mpts"
 	"github.com/bluenviron/mediamtx/internal/playback"
 	"github.com/bluenviron/mediamtx/internal/pprof"
 	"github.com/bluenviron/mediamtx/internal/recordcleaner"
@@ -205,6 +206,7 @@ type Core struct {
 	recordCleaner   *recordcleaner.Cleaner
 	playbackServer  *playback.Server
 	pathManager     *pathManager
+	mptsManagers    []*mpts.Manager
 	rtspServer      *rtsp.Server
 	rtspsServer     *rtsp.Server
 	rtmpServer      *rtmp.Server
@@ -731,6 +733,8 @@ func (p *Core) createResources(initial bool) error {
 		p.pathManager.initialize()
 	}
 
+	p.createMPTSManagers()
+
 	if p.conf.RTSP &&
 		(p.conf.RTSPEncryption == conf.EncryptionNo ||
 			p.conf.RTSPEncryption == conf.EncryptionOptional) &&
@@ -1151,6 +1155,9 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 		p.pathManager.ReloadPathConfs(newConf.Paths)
 	}
 
+	closeMPTSManagers := closePathManager ||
+		!reflect.DeepEqual(newConf.MPTSInputs, p.conf.MPTSInputs)
+
 	closeRTSPServer := newConf == nil ||
 		newConf.RTSP != p.conf.RTSP ||
 		newConf.RTSPEncryption != p.conf.RTSPEncryption ||
@@ -1387,6 +1394,10 @@ func (p *Core) closeResources(newConf *conf.Conf) error {
 	if closeRTSPServer && p.rtspServer != nil {
 		p.rtspServer.Close()
 		p.rtspServer = nil
+	}
+
+	if closeMPTSManagers && p.mptsManagers != nil {
+		p.closeMPTSManagers()
 	}
 
 	if closePathManager && p.pathManager != nil {
