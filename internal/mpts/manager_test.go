@@ -1,6 +1,8 @@
 package mpts
 
 import (
+	"bytes"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -145,4 +147,56 @@ func TestManager(t *testing.T) {
 
 	require.Contains(t, pathManager.removedPaths(), "test/1")
 	require.NoError(t, input.w.Close())
+}
+
+type readerInput struct {
+	*bytes.Reader
+}
+
+func (*readerInput) SetReadDeadline(time.Time) error {
+	return nil
+}
+
+func (*readerInput) Close() error {
+	return nil
+}
+
+func TestManagerRetriesInput(t *testing.T) {
+	pathManager := newFakePathManager()
+
+	cc := uint8(0)
+	pat := buildPATWithPrograms(1, 0, []patProgram{{Number: 1, PMTPID: 0x100}})
+	pmt := buildPMT(1, 0, 0x101, []Stream{{PID: 0x101, Type: 0x1B}}, false)
+	data := append(
+		packetizeSection(pidPAT, &cc, pat),
+		packetizeSection(0x100, &cc, pmt)...,
+	)
+
+	attempts := 0
+	m := &Manager{
+		Config: ManagerConfig{
+			Name:            "test",
+			Source:          "file://unused",
+			PathPrefix:      "test",
+			SocketDirectory: t.TempDir(),
+			QueueSize:       16,
+			ReadTimeout:     time.Second,
+		},
+		PathManager: pathManager,
+		Logger:      test.NilLogger,
+		inputFactory: func() (Input, error) {
+			attempts++
+			if attempts == 1 {
+				return nil, errors.New("not ready")
+			}
+			return &readerInput{Reader: bytes.NewReader(data)}, nil
+		},
+	}
+
+	require.NoError(t, m.Start())
+	defer m.Close()
+
+	require.Eventually(t, func() bool {
+		return len(pathManager.snapshot()) == 1
+	}, 5*time.Second, 10*time.Millisecond)
 }

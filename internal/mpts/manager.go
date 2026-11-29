@@ -108,11 +108,6 @@ func (m *Manager) Start() error {
 		}
 	}
 
-	input, err := m.inputFactory()
-	if err != nil {
-		return err
-	}
-
 	m.demuxer = NewDemuxer(DemuxerCallbacks{
 		OnProgramAdded: func(p *Program) {
 			m.log(logger.Debug, "program %d found", p.Number)
@@ -122,10 +117,9 @@ func (m *Manager) Start() error {
 	})
 	m.outputs = make(map[uint16]*programOutput)
 	m.ctx, m.cancel = context.WithCancel(context.Background())
-	m.setInput(input)
 
 	m.wg.Add(2)
-	go m.readLoop(input)
+	go m.readLoop()
 	go m.tickLoop()
 
 	return nil
@@ -156,12 +150,39 @@ func (m *Manager) Close() {
 	m.outputsMu.Unlock()
 }
 
-func (m *Manager) readLoop(input Input) {
+func (m *Manager) readLoop() {
 	defer m.wg.Done()
-	defer func() {
-		_ = input.Close()
+
+	for {
+		if m.ctx.Err() != nil {
+			return
+		}
+
+		input, err := m.inputFactory()
+		if err != nil {
+			m.log(logger.Warn, "unable to open input: %v", err)
+			if !m.wait(managerRetryPause) {
+				return
+			}
+			continue
+		}
+
+		m.setInput(input)
+		m.consume(input)
 		m.setInput(nil)
-	}()
+
+		if m.ctx.Err() != nil {
+			return
+		}
+
+		if !m.wait(managerRetryPause) {
+			return
+		}
+	}
+}
+
+func (m *Manager) consume(input Input) {
+	defer func() { _ = input.Close() }()
 
 	reader := newPacketReader(input)
 
@@ -191,28 +212,22 @@ func (m *Manager) readLoop(input Input) {
 			}
 
 			m.log(logger.Warn, "input error: %v", err)
-			_ = input.Close()
-			input = nil
-
-			for input == nil {
-				select {
-				case <-m.ctx.Done():
-					return
-				case <-time.After(managerRetryPause):
-				}
-
-				input, err = m.inputFactory()
-				if err != nil {
-					m.log(logger.Warn, "unable to reopen input: %v", err)
-				}
-			}
-
-			m.setInput(input)
-			reader = newPacketReader(input)
-			continue
+			return
 		}
 
 		m.demuxer.ProcessPacket(pkt)
+	}
+}
+
+func (m *Manager) wait(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+
+	select {
+	case <-m.ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
 }
 
