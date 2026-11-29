@@ -75,6 +75,17 @@ type pathSetHLSServerReq struct {
 	res chan pathSetHLSServerRes
 }
 
+type pathAddExternalPathReq struct {
+	name string
+	conf *conf.Path
+	res  chan error
+}
+
+type pathRemoveExternalPathReq struct {
+	name string
+	res  chan error
+}
+
 type pathManagerAuthManager interface {
 	Authenticate(req *auth.Request) (*auth.Result, *auth.Error)
 }
@@ -107,9 +118,13 @@ type pathManager struct {
 	hlsServer *hls.Server
 	paths     map[string]*path
 
+	externalPathConfs map[string]*conf.Path
+
 	// in
 	chReloadConf          chan map[string]*conf.Path
 	chSetHLSServer        chan pathSetHLSServerReq
+	chAddExternalPath     chan pathAddExternalPathReq
+	chRemoveExternalPath  chan pathRemoveExternalPathReq
 	chRemovePath          chan *path
 	chClosePathIfIdle     chan *path
 	chSetPathAvailable    chan *path
@@ -131,8 +146,11 @@ func (pm *pathManager) initialize() {
 	pm.ctx = ctx
 	pm.ctxCancel = ctxCancel
 	pm.paths = make(map[string]*path)
+	pm.externalPathConfs = make(map[string]*conf.Path)
 	pm.chReloadConf = make(chan map[string]*conf.Path)
 	pm.chSetHLSServer = make(chan pathSetHLSServerReq)
+	pm.chAddExternalPath = make(chan pathAddExternalPathReq)
+	pm.chRemoveExternalPath = make(chan pathRemoveExternalPathReq)
 	pm.chRemovePath = make(chan *path)
 	pm.chClosePathIfIdle = make(chan *path)
 	pm.chSetPathAvailable = make(chan *path)
@@ -190,6 +208,12 @@ outer:
 
 		case req := <-pm.chSetHLSServer:
 			pm.doSetHLSServer(req)
+
+		case req := <-pm.chAddExternalPath:
+			pm.doAddExternalPath(req)
+
+		case req := <-pm.chRemoveExternalPath:
+			pm.doRemoveExternalPath(req)
 
 		case pa := <-pm.chRemovePath:
 			if pa2, ok := pm.paths[pa.name]; ok && pa2 == pa {
@@ -260,6 +284,10 @@ func (pm *pathManager) doReloadConf(newPaths map[string]*conf.Path) {
 
 	// process existing paths
 	for pathName, pa := range pm.paths {
+		if _, ok := pm.externalPathConfs[pathName]; ok {
+			continue
+		}
+
 		newPathConf, _, err := conf.FindPathConf(newPaths, pathName)
 		// path does not have a config anymore: delete it
 		if err != nil {
@@ -300,10 +328,63 @@ func (pm *pathManager) doReloadConf(newPaths map[string]*conf.Path) {
 	for pathConfName, pathConf := range newPaths {
 		if pathConf.Regexp == nil {
 			if _, ok := pm.paths[pathConfName]; !ok {
-				pm.createPath(pathConf, pathConfName, nil)
+				if _, ok := pm.externalPathConfs[pathConfName]; !ok {
+					pm.createPath(pathConf, pathConfName, nil)
+				} else {
+					pm.Log(logger.Warn, "path '%s' is already managed by an MPTS input", pathConfName)
+				}
 			}
 		}
 	}
+}
+
+func (pm *pathManager) doAddExternalPath(req pathAddExternalPathReq) {
+	if _, ok := pm.pathConfs[req.name]; ok {
+		req.res <- fmt.Errorf("path '%s' is already defined in the configuration", req.name)
+		return
+	}
+
+	if old, ok := pm.externalPathConfs[req.name]; ok {
+		if old.Equal(req.conf) {
+			req.res <- nil
+			return
+		}
+
+		if pa, ok2 := pm.paths[req.name]; ok2 {
+			if pathConfCanBeUpdated(old, req.conf) {
+				pm.externalPathConfs[req.name] = req.conf
+				go pa.reloadConf(req.conf)
+				req.res <- nil
+				return
+			}
+
+			pm.doClosePath(pa)
+		}
+
+		pm.externalPathConfs[req.name] = req.conf
+		pm.createPath(req.conf, req.name, nil)
+		req.res <- nil
+		return
+	}
+
+	if _, ok := pm.paths[req.name]; ok {
+		req.res <- fmt.Errorf("path '%s' is already in use", req.name)
+		return
+	}
+
+	pm.externalPathConfs[req.name] = req.conf
+	pm.createPath(req.conf, req.name, nil)
+	req.res <- nil
+}
+
+func (pm *pathManager) doRemoveExternalPath(req pathRemoveExternalPathReq) {
+	delete(pm.externalPathConfs, req.name)
+
+	if pa, ok := pm.paths[req.name]; ok {
+		pm.doClosePath(pa)
+	}
+
+	req.res <- nil
 }
 
 func (pm *pathManager) doClosePath(pa *path) {
@@ -346,8 +427,16 @@ func (pm *pathManager) doSetPathNotAvailable(pa *path) {
 	}
 }
 
+func (pm *pathManager) findPathConf(name string) (*conf.Path, []string, error) {
+	if pathConf, ok := pm.externalPathConfs[name]; ok {
+		return pathConf, nil, nil
+	}
+
+	return conf.FindPathConf(pm.pathConfs, name)
+}
+
 func (pm *pathManager) doFindPathConf(req defs.PathFindPathConfReq) {
-	pathConf, _, err := conf.FindPathConf(pm.pathConfs, req.AccessRequest.Name)
+	pathConf, _, err := pm.findPathConf(req.AccessRequest.Name)
 	if err != nil {
 		req.Res <- defs.PathFindPathConfRes{Err: err}
 		return
@@ -366,7 +455,7 @@ func (pm *pathManager) doFindPathConf(req defs.PathFindPathConfReq) {
 }
 
 func (pm *pathManager) doDescribe(req defs.PathDescribeReq) {
-	pathConf, pathMatches, err := conf.FindPathConf(pm.pathConfs, req.AccessRequest.Name)
+	pathConf, pathMatches, err := pm.findPathConf(req.AccessRequest.Name)
 	if err != nil {
 		req.Res <- defs.PathDescribeRes{Err: err}
 		return
@@ -393,7 +482,7 @@ func (pm *pathManager) doDescribe(req defs.PathDescribeReq) {
 }
 
 func (pm *pathManager) doAddReader(req defs.PathAddReaderReq) {
-	pathConf, pathMatches, err := conf.FindPathConf(pm.pathConfs, req.AccessRequest.Name)
+	pathConf, pathMatches, err := pm.findPathConf(req.AccessRequest.Name)
 	if err != nil {
 		req.Res <- defs.PathAddReaderRes{Err: err}
 		return
@@ -426,7 +515,7 @@ func (pm *pathManager) doAddReader(req defs.PathAddReaderReq) {
 }
 
 func (pm *pathManager) doAddPublisher(req defs.PathAddPublisherReq) {
-	pathConf, pathMatches, err := conf.FindPathConf(pm.pathConfs, req.AccessRequest.Name)
+	pathConf, pathMatches, err := pm.findPathConf(req.AccessRequest.Name)
 	if err != nil {
 		req.Res <- defs.PathAddPublisherRes{Err: err}
 		return
@@ -544,6 +633,37 @@ func (pm *pathManager) ReloadPathConfs(pathConfs map[string]*conf.Path) {
 	select {
 	case pm.chReloadConf <- pathConfs:
 	case <-pm.ctx.Done():
+	}
+}
+
+// AddExternalPath adds a path that is not part of the configuration file.
+func (pm *pathManager) AddExternalPath(name string, pathConf *conf.Path) error {
+	req := pathAddExternalPathReq{
+		name: name,
+		conf: pathConf,
+		res:  make(chan error, 1),
+	}
+
+	select {
+	case pm.chAddExternalPath <- req:
+		return <-req.res
+	case <-pm.ctx.Done():
+		return fmt.Errorf("terminated")
+	}
+}
+
+// RemoveExternalPath removes a path added with AddExternalPath.
+func (pm *pathManager) RemoveExternalPath(name string) error {
+	req := pathRemoveExternalPathReq{
+		name: name,
+		res:  make(chan error, 1),
+	}
+
+	select {
+	case pm.chRemoveExternalPath <- req:
+		return <-req.res
+	case <-pm.ctx.Done():
+		return fmt.Errorf("terminated")
 	}
 }
 
