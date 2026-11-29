@@ -463,6 +463,24 @@ moqAllowOrigins: ["*"]
 moqTrustedProxies: []
 
 ###############################################
+# MPTS inputs
+
+# Multi-program MPEG-TS inputs.
+# Each program found in the transport stream is automatically exposed as a path.
+# mptsInputs:
+#   arsat2:
+#     # Source of the multi-program transport stream.
+#     source: udp://239.0.0.1:1234
+#     # Prefix of the generated paths. Defaults to the input name.
+#     pathPrefix: arsat2
+#     # Directory where internal Unix sockets are created.
+#     socketDirectory: /tmp/mediamtx-mpts
+#     # Include encrypted programs. They cannot be decoded without a CAM.
+#     includeEncrypted: false
+#     # Number of packets buffered per program before dropping.
+#     queueSize: 256
+
+###############################################
 # Default path settings
 
 # Settings in "pathDefaults" are applied anywhere,

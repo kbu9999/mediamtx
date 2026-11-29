@@ -48,6 +48,20 @@ type OptionalPath struct {
 	Values any
 }
 
+// NewOptionalPath returns an OptionalPath with all fields unset.
+func NewOptionalPath() *OptionalPath {
+	return &OptionalPath{Values: newOptionalPathValues()}
+}
+
+// SetSource sets the source of the path.
+func (p *OptionalPath) SetSource(source string) {
+	if p.Values == nil {
+		p.Values = newOptionalPathValues()
+	}
+
+	reflect.ValueOf(p.Values).Elem().FieldByName("Source").Set(reflect.ValueOf(&source))
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (p *OptionalPath) UnmarshalJSON(b []byte) error {
 	p.Values = newOptionalPathValues()

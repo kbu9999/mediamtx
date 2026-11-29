@@ -433,6 +433,9 @@ type Conf struct {
 	RecordSegmentDuration *Duration     `json:"recordSegmentDuration,omitempty" deprecated:"true"`
 	RecordDeleteAfter     *Duration     `json:"recordDeleteAfter,omitempty" deprecated:"true"`
 
+	// MPTS inputs
+	MPTSInputs map[string]*MPTSInput `json:"mptsInputs"`
+
 	// Path defaults
 	PathDefaults Path `json:"pathDefaults"`
 
@@ -1037,6 +1040,21 @@ func (conf *Conf) validate(l logger.Writer) error {
 		l.Log(logger.Warn, "parameter 'recordDeleteAfter' is deprecated "+
 			"and has been replaced with 'pathDefaults.recordDeleteAfter'")
 		conf.PathDefaults.RecordDeleteAfter = *conf.RecordDeleteAfter
+	}
+
+	// MPTS inputs
+
+	for name, input := range conf.MPTSInputs {
+		if input == nil {
+			return fmt.Errorf("mpts input '%s' is empty", name)
+		}
+
+		input.setDefaults(name)
+
+		err := input.validate(name)
+		if err != nil {
+			return err
+		}
 	}
 
 	// paths
