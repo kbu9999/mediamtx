@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/bluenviron/mediamtx/internal/logger"
+	"github.com/bluenviron/mediamtx/internal/metrics"
 	"github.com/bluenviron/mediamtx/internal/mpts"
 )
 
@@ -45,6 +46,8 @@ func (p *Core) createMPTSManagers() {
 
 		p.mptsManagers = append(p.mptsManagers, manager)
 	}
+
+	p.syncMPTSMetrics()
 }
 
 func (p *Core) closeMPTSManagers() {
@@ -53,6 +56,20 @@ func (p *Core) closeMPTSManagers() {
 	}
 
 	p.mptsManagers = nil
+	p.syncMPTSMetrics()
+}
+
+func (p *Core) syncMPTSMetrics() {
+	if p.metrics == nil {
+		return
+	}
+
+	managers := make([]metrics.MPTSManager, 0, len(p.mptsManagers))
+	for _, manager := range p.mptsManagers {
+		managers = append(managers, manager)
+	}
+
+	p.metrics.SetMPTSManagers(managers)
 }
 
 type mptsPathManager struct {

@@ -657,6 +657,8 @@ func (p *Core) createResources(initial bool) error {
 		p.metrics = i
 	}
 
+	p.syncMPTSMetrics()
+
 	if p.conf.PPROF &&
 		p.pprof == nil {
 		i := &pprof.PPROF{

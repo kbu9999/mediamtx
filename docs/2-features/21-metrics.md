@@ -155,6 +155,13 @@ moq_sessions{path="[path]",state="[state]"} 1
 moq_sessions_inbound_bytes{path="[path]",state="[state]"} 1234
 moq_sessions_outbound_bytes{path="[path]",state="[state]"} 187
 
+# MPTS inputs
+mpts_input_connected{name="[name]"} 1
+mpts_input_programs{name="[name]"} 2
+mpts_input_reconnects_total{name="[name]"} 0
+mpts_input_pmt_changes_total{name="[name]"} 0
+mpts_input_dropped_packets_total{name="[name]",program="[program]"} 0
+
 # Forward destinations
 forward_dests{pos="[pos]",path="[path]",type="[type]",state="[state]"} 1
 forward_dests_outbound_bytes{pos="[pos]",path="[path]",type="[type]",state="[state]"} 1234
@@ -164,8 +171,9 @@ Bitrates are not provided directly as metrics because they can be computed from 
 
 Metrics can be filtered by using HTTP query parameters:
 
-- `type=[TYPE]`: show metrics of a certain type only. TYPE can be `paths`, `forward_dests`, `hls_sessions`, `hls_muxers`, `rtsp_conns`, `rtsp_sessions`, `rtsps_conns`, `rtsps_sessions`, `rtmp_conns`, `rtmps_conns`, `srt_conns`, `webrtc_sessions`, `moq_sessions`.
+- `type=[TYPE]`: show metrics of a certain type only. TYPE can be `paths`, `mpts`, `forward_dests`, `hls_sessions`, `hls_muxers`, `rtsp_conns`, `rtsp_sessions`, `rtsps_conns`, `rtsps_sessions`, `rtmp_conns`, `rtmps_conns`, `srt_conns`, `webrtc_sessions`, `moq_sessions`.
 - `path=[PATH]`: show metrics belonging to a specific path only
+- `mpts=[NAME]`: show metrics belonging to a specific MPTS input only
 - `hls_muxer=[PATH]`: show metrics belonging to a specific HLS muxer only
 - `hls_session=[ID]`: show metrics belonging to a specific HLS session only
 - `rtsp_conn=[ID]` show metrics belonging to a specific RTSP connection only

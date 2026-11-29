@@ -16,6 +16,7 @@ import (
 	"github.com/bluenviron/mediamtx/internal/conf"
 	"github.com/bluenviron/mediamtx/internal/defs"
 	"github.com/bluenviron/mediamtx/internal/formatlabel"
+	"github.com/bluenviron/mediamtx/internal/mpts"
 	"github.com/bluenviron/mediamtx/internal/test"
 )
 
@@ -1994,4 +1995,57 @@ func BenchmarkFullMetricsHandler(b *testing.B) {
 		io.Copy(io.Discard, res.Body)
 		res.Body.Close()
 	}
+}
+
+type fakeMPTSManager struct {
+	stats mpts.Stats
+}
+
+func (f *fakeMPTSManager) Stats() mpts.Stats {
+	return f.stats
+}
+
+func TestMPTSMetrics(t *testing.T) {
+	managers := []MPTSManager{
+		&fakeMPTSManager{stats: mpts.Stats{
+			Name: "other",
+		}},
+		&fakeMPTSManager{stats: mpts.Stats{
+			Name:       "arsat2",
+			Connected:  true,
+			Programs:   2,
+			Reconnects: 1,
+			PMTChanges: 3,
+			ProgramStats: []mpts.ProgramStats{
+				{Number: 1, DroppedPackets: 5},
+				{Number: 2, DroppedPackets: 7},
+			},
+		}},
+	}
+
+	var out strings.Builder
+	writeMPTSMetrics(&out, managers, "")
+	require.Equal(t, "# MPTS inputs\n"+
+		"mpts_input_connected{name=\"arsat2\"} 1\n"+
+		"mpts_input_programs{name=\"arsat2\"} 2\n"+
+		"mpts_input_reconnects_total{name=\"arsat2\"} 1\n"+
+		"mpts_input_pmt_changes_total{name=\"arsat2\"} 3\n"+
+		"mpts_input_dropped_packets_total{name=\"arsat2\",program=\"1\"} 5\n"+
+		"mpts_input_dropped_packets_total{name=\"arsat2\",program=\"2\"} 7\n"+
+		"mpts_input_connected{name=\"other\"} 0\n"+
+		"mpts_input_programs{name=\"other\"} 0\n"+
+		"mpts_input_reconnects_total{name=\"other\"} 0\n"+
+		"mpts_input_pmt_changes_total{name=\"other\"} 0\n"+
+		"\n", out.String())
+
+	out.Reset()
+	writeMPTSMetrics(&out, managers, "arsat2")
+	require.Equal(t, "# MPTS inputs\n"+
+		"mpts_input_connected{name=\"arsat2\"} 1\n"+
+		"mpts_input_programs{name=\"arsat2\"} 2\n"+
+		"mpts_input_reconnects_total{name=\"arsat2\"} 1\n"+
+		"mpts_input_pmt_changes_total{name=\"arsat2\"} 3\n"+
+		"mpts_input_dropped_packets_total{name=\"arsat2\",program=\"1\"} 5\n"+
+		"mpts_input_dropped_packets_total{name=\"arsat2\",program=\"2\"} 7\n"+
+		"\n", out.String())
 }

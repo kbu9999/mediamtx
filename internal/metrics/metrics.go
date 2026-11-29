@@ -19,6 +19,7 @@ import (
 	"github.com/bluenviron/mediamtx/internal/conf"
 	"github.com/bluenviron/mediamtx/internal/defs"
 	"github.com/bluenviron/mediamtx/internal/logger"
+	"github.com/bluenviron/mediamtx/internal/mpts"
 	"github.com/bluenviron/mediamtx/internal/protocols/httpp"
 )
 
@@ -71,6 +72,45 @@ func metricFloat(out *strings.Builder, key string, labels string, value float64)
 	out.WriteByte('\n')
 }
 
+func writeMPTSMetrics(out *strings.Builder, managers []MPTSManager, filter string) {
+	stats := make([]mpts.Stats, 0, len(managers))
+	for _, manager := range managers {
+		stats = append(stats, manager.Stats())
+	}
+
+	sort.Slice(stats, func(i, j int) bool {
+		return stats[i].Name < stats[j].Name
+	})
+
+	out.WriteString("# MPTS inputs\n")
+
+	for _, s := range stats {
+		if filter != "" && filter != s.Name {
+			continue
+		}
+
+		labels := formatLabels(map[string]string{"name": s.Name})
+		connected := int64(0)
+		if s.Connected {
+			connected = 1
+		}
+		metric(out, "mpts_input_connected", labels, connected)
+		metric(out, "mpts_input_programs", labels, int64(s.Programs))
+		metric(out, "mpts_input_reconnects_total", labels, int64(s.Reconnects))
+		metric(out, "mpts_input_pmt_changes_total", labels, int64(s.PMTChanges))
+
+		for _, program := range s.ProgramStats {
+			programLabels := formatLabels(map[string]string{
+				"name":    s.Name,
+				"program": strconv.Itoa(int(program.Number)),
+			})
+			metric(out, "mpts_input_dropped_packets_total", programLabels, int64(program.DroppedPackets))
+		}
+	}
+
+	out.WriteString("\n")
+}
+
 const idLabelDeprecation = "# The id label is deprecated.\n"
 
 type metricsType string
@@ -89,6 +129,7 @@ const (
 	metricsTypeSRTConns       metricsType = "srt_conns"
 	metricsTypeWebRTCSessions metricsType = "webrtc_sessions"
 	metricsTypeMoQSessions    metricsType = "moq_sessions"
+	metricsTypeMPTS           metricsType = "mpts"
 )
 
 type metricsAuthManager interface {
@@ -98,6 +139,11 @@ type metricsAuthManager interface {
 type metricsParent interface {
 	logger.Writer
 	OnFatalError(context.Context, error)
+}
+
+// MPTSManager provides MPTS input statistics.
+type MPTSManager interface {
+	Stats() mpts.Stats
 }
 
 // Metrics is a metrics provider.
@@ -125,6 +171,7 @@ type Metrics struct {
 	srtServer    defs.APISRTServer
 	webRTCServer defs.APIWebRTCServer
 	moqServer    defs.APIMoQServer
+	mptsManagers []MPTSManager
 }
 
 // Initialize initializes metrics.
@@ -243,6 +290,7 @@ func (m *Metrics) onMetrics(ctx *gin.Context) {
 	srtServer := m.srtServer
 	webRTCServer := m.webRTCServer
 	moqServer := m.moqServer
+	mptsManagers := m.mptsManagers
 	m.mutex.RUnlock()
 
 	typ := metricsType(ctx.Query("type"))
@@ -259,6 +307,7 @@ func (m *Metrics) onMetrics(ctx *gin.Context) {
 	srtConnFilter := ctx.Query("srt_conn")
 	webrtcSessionFilter := ctx.Query("webrtc_session")
 	moqSessionFilter := ctx.Query("moq_session")
+	mptsFilter := ctx.Query("mpts")
 
 	anyFilterActive := pathFilter != "" ||
 		forwardFilter != "" ||
@@ -272,7 +321,8 @@ func (m *Metrics) onMetrics(ctx *gin.Context) {
 		rtmpsConnFilter != "" ||
 		srtConnFilter != "" ||
 		webrtcSessionFilter != "" ||
-		moqSessionFilter != ""
+		moqSessionFilter != "" ||
+		mptsFilter != ""
 
 	var out strings.Builder
 
@@ -1138,6 +1188,11 @@ func (m *Metrics) onMetrics(ctx *gin.Context) {
 		}
 	}
 
+	if len(mptsManagers) != 0 && (typ == "" || typ == metricsTypeMPTS) &&
+		(!anyFilterActive || mptsFilter != "") {
+		writeMPTSMetrics(&out, mptsManagers, mptsFilter)
+	}
+
 	ctx.Writer.WriteHeader(http.StatusOK)
 	ctx.Writer.WriteString(out.String()) //nolint:errcheck
 }
@@ -1147,6 +1202,13 @@ func (m *Metrics) SetPathManager(s defs.APIPathManager) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	m.pathManager = s
+}
+
+// SetMPTSManagers is called by core.
+func (m *Metrics) SetMPTSManagers(managers []MPTSManager) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	m.mptsManagers = managers
 }
 
 // SetHLSServer is called by core.
